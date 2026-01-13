@@ -1,0 +1,45 @@
+{
+  "name": "interviewconcepts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dev:product": "PORT=3001 REDIS_URL=redis://localhost:6379 tsx watch services/product-service/src/server.ts",
+    "dev:order": "PORT=3002 REDIS_URL=redis://localhost:6379 tsx watch services/order-service/src/server.ts",
+    "dev:inventory": "PORT=3003 tsx watch services/inventory-service/src/server.ts",
+    "dev:payment": "PORT=3004 tsx watch services/payment-service/src/server.ts",
+    "dev:worker": "REDIS_URL=redis://localhost:6379 RABBITMQ_URL=amqp://localhost:5672 DATABASE_URL=postgres://postgres:postgres@localhost:5432/appdb tsx watch workers/event-worker/src/index.ts",
+    "dev:outbox-worker": "RABBITMQ_URL=amqp://localhost:5672 DATABASE_URL=postgres://postgres:postgres@localhost:5432/appdb tsx watch workers/outbox-worker/src/index.ts"
+    ,
+    "dev:order-query": "PORT=3005 DATABASE_URL=postgres://postgres:postgres@localhost:5432/appdb tsx watch services/order-query-service/src/server.ts",
+    "dev:projection-worker": "RABBITMQ_URL=amqp://localhost:5672 DATABASE_URL=postgres://postgres:postgres@localhost:5432/appdb tsx watch workers/projection-worker/src/index.ts"
+    ,
+    "replay:orders": "DATABASE_URL=postgres://postgres:postgres@localhost:5432/appdb tsx workers/replay-worker/src/index.ts"
+    ,
+    "dev:auth": "PORT=3006 JWT_SECRET=dev-secret tsx watch services/auth-service/src/server.ts",
+    "dev:frontend": "cd apps/frontend && vite"
+  },
+  "dependencies": {
+    "amqplib": "^0.10.9",
+    "bcryptjs": "^2.4.3",
+    "express": "^4.21.2",
+    "ioredis": "^5.6.1",
+    "pg": "^8.13.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/express": "^4.17.23",
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.0.2",
+    "@types/react-dom": "^19.0.2",
+    "@vitejs/plugin-react": "^4.3.4",
+    "dotenv": "^16.4.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}
+
+

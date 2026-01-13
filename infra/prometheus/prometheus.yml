@@ -1,0 +1,47 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Product Service
+  - job_name: 'product-service'
+    static_configs:
+      - targets: ['product-service:3001']
+        labels:
+          service: 'product-service'
+
+  # Order Service
+  - job_name: 'order-service'
+    static_configs:
+      - targets: ['order-service:3002']
+        labels:
+          service: 'order-service'
+
+  # Order Query Service
+  - job_name: 'order-query-service'
+    static_configs:
+      - targets: ['order-query-service:3005']
+        labels:
+          service: 'order-query-service'
+
+  # Inventory Service
+  - job_name: 'inventory-service'
+    static_configs:
+      - targets: ['inventory-service:3003']
+        labels:
+          service: 'inventory-service'
+
+  # Payment Service
+  - job_name: 'payment-service'
+    static_configs:
+      - targets: ['payment-service:3004']
+        labels:
+          service: 'payment-service'
+
+  # Auth Service
+  - job_name: 'auth-service'
+    static_configs:
+      - targets: ['auth-service:3006']
+        labels:
+          service: 'auth-service'
+

@@ -1,0 +1,317 @@
+services:
+  # -------------------- INFRA --------------------
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: appdb
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d appdb"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  db-migrate:
+    image: postgres:15
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./infra/postgres/migrations:/migrations:ro
+      - ./infra/postgres/seeds:/seeds:ro
+      - ./infra/postgres/run.sh:/run.sh:ro
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@postgres:5432/appdb}
+    entrypoint: ["sh", "/run.sh"]
+    restart: "no"
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # -------------------- BACKEND SERVICES --------------------
+  product-service:
+    build: .
+    command: sh -c "node_modules/.bin/tsx services/product-service/src/server.ts"
+    environment:
+      PORT: 3001
+      # HOSTNAME is automatically set by Docker Compose when scaling
+      # Format: <service-name>_<instance-number> (e.g., product-service_1, product-service_2)
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@postgres:5432/appdb}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      JWT_SECRET: ${JWT_SECRET:-dev-secret}
+      JAEGER_ENABLED: ${JAEGER_ENABLED:-true}
+      JAEGER_ENDPOINT: ${JAEGER_ENDPOINT:-http://jaeger:14268/api/traces}
+    expose:
+      - "3001"  # Expose internally for NGINX load balancing (not published externally)
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  order-service:
+    build: .
+    command: sh -c "node_modules/.bin/tsx services/order-service/src/server.ts"
+    environment:
+      PORT: 3002
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@postgres:5432/appdb}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://rabbitmq:5672}
+      PRODUCT_URL: ${PRODUCT_URL:-http://product-service:3001}
+      INVENTORY_URL: ${INVENTORY_URL:-http://inventory-service:3003}
+      PAYMENT_URL: ${PAYMENT_URL:-http://payment-service:3004}
+      JWT_SECRET: ${JWT_SECRET:-dev-secret}
+      JAEGER_ENABLED: ${JAEGER_ENABLED:-true}
+      JAEGER_ENDPOINT: ${JAEGER_ENDPOINT:-http://jaeger:14268/api/traces}
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3002/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  order-query-service:
+    build: .
+    command: sh -c "node_modules/.bin/tsx services/order-query-service/src/server.ts"
+    environment:
+      PORT: 3005
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@postgres:5432/appdb}
+      JAEGER_ENABLED: ${JAEGER_ENABLED:-true}
+      JAEGER_ENDPOINT: ${JAEGER_ENDPOINT:-http://jaeger:14268/api/traces}
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3005/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  inventory-service:
+    build: .
+    command: sh -c "node_modules/.bin/tsx services/inventory-service/src/server.ts"
+    environment:
+      PORT: 3003
+      JAEGER_ENABLED: ${JAEGER_ENABLED:-true}
+      JAEGER_ENDPOINT: ${JAEGER_ENDPOINT:-http://jaeger:14268/api/traces}
+    depends_on:
+      order-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3003/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  payment-service:
+    build: .
+    command: sh -c "node_modules/.bin/tsx services/payment-service/src/server.ts"
+    environment:
+      PORT: 3004
+      JAEGER_ENABLED: ${JAEGER_ENABLED:-true}
+      JAEGER_ENDPOINT: ${JAEGER_ENDPOINT:-http://jaeger:14268/api/traces}
+    depends_on:
+      order-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3004/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  auth-service:
+    build: .
+    command: sh -c "node_modules/.bin/tsx services/auth-service/src/server.ts"
+    environment:
+      PORT: 3006
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@postgres:5432/appdb}
+      JWT_SECRET: ${JWT_SECRET:-dev-secret}
+      JAEGER_ENABLED: ${JAEGER_ENABLED:-true}
+      JAEGER_ENDPOINT: ${JAEGER_ENDPOINT:-http://jaeger:14268/api/traces}
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3006/health >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # -------------------- WORKERS --------------------
+  event-worker:
+    build: .
+    command: sh -c "node_modules/.bin/tsx workers/event-worker/src/index.ts"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@postgres:5432/appdb}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://rabbitmq:5672}
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  outbox-worker:
+    build: .
+    command: sh -c "node_modules/.bin/tsx workers/outbox-worker/src/index.ts"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@postgres:5432/appdb}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://rabbitmq:5672}
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  projection-worker:
+    build: .
+    command: sh -c "node_modules/.bin/tsx workers/projection-worker/src/index.ts"
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://postgres:postgres@postgres:5432/appdb}
+      RABBITMQ_URL: ${RABBITMQ_URL:-amqp://rabbitmq:5672}
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # -------------------- API GATEWAY --------------------
+  gateway:
+    image: nginx:latest
+    ports:
+      - "8081:80"
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      product-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+      order-query-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # -------------------- FRONTEND --------------------
+  frontend:
+    build: .
+    command: sh -c "cd apps/frontend && npx vite"
+    environment:
+      API_GATEWAY_URL: http://gateway:80
+    ports:
+      - "3000:3000"
+    depends_on:
+      gateway:
+        condition: service_started
+    restart: unless-stopped
+
+  # -------------------- OBSERVABILITY --------------------
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    restart: unless-stopped
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    ports:
+      - "16686:16686"  # Jaeger UI
+      - "14268:14268"  # HTTP collector
+      - "6831:6831/udp"  # UDP
+      - "6832:6832/udp"  # UDP
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3007:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+
+volumes:
+  pg_data:
+  grafana_data:
